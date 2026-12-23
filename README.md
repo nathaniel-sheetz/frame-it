@@ -16,6 +16,8 @@ any browser on the same network.
   keep them without sending them anywhere.
 - **Playlists** (`/playlists`): put library pictures in an order and have the
   TV change from one to the next on a timer.
+- **Schedule** (`/schedule`): have the TV switch to a picture or a playlist at
+  set times, every night or just once.
 
 ## Editor
 
@@ -146,9 +148,37 @@ is kept in the library's database and survives a restart.
 - **Stopping.** The pictures stay on the TV unless the box to take them off is
   ticked first. They stay in the library either way.
 
-The strip under the header of the gallery, library and playlists pages shows
+The strip under the header of the gallery, library, playlists and schedule pages shows
 the playlist that is running: the picture that is up, the next one, the time
 left, and **Back**, **Pause**, **Next** and **Stop**.
+
+## Schedule
+
+A switch is a time and what to put on the TV then. What it puts up stays until
+the next switch, or until you choose something else. There are no end times: to
+have one thing by day and another by night, add two switches.
+
+- **When.** Repeating, on every day or the days you pick, or once on a date.
+  Times are those of the computer running the app. A switch that happens once is
+  removed when it is done. If two fall at the same time, the one added last wins.
+- **What.** One picture, or a playlist. As with playlists, an original goes in
+  as its automatic fit, and a building block has to be edited first.
+- **How often a playlist changes** is set on the switch, in place of the
+  playlist's own time. **One new picture each time** puts up the playlist's next
+  picture and keeps it there: with a switch every night at 6, that is a new
+  picture every night. Otherwise the picture changes every 5 minutes to 8 hours.
+- **Where a playlist starts.** A switch goes on from the last picture the
+  playlist put up, in order or shuffled, whatever has been on the TV since.
+  Pressing **Play** by hand starts it from the beginning.
+- **If it cannot happen on time**, because the app or the TV was out of reach,
+  the latest switch missed is done as soon as it can be. Choosing a picture or
+  playing a playlist on this app's pages in the meantime cancels it.
+- **While the TV is being watched**, a switch selects its picture without
+  putting it on screen, so it is there when Art Mode comes back.
+- Deleting a playlist or a picture deletes its switches.
+
+A playlist sends the pictures the TV does not have yet before it starts, so the
+first switch to a long one takes a while. After that it is a matter of seconds.
 
 Built on [NickWaterton/samsung-tv-ws-api](https://github.com/NickWaterton/samsung-tv-ws-api).
 The editor is ported from [image_crop_upscale](https://github.com/nathaniel-sheetz/image_crop_upscale).
@@ -229,7 +259,8 @@ The log is `~/Library/Logs/frame-tv.log`. To remove the service:
 - If Art Mode is off (someone is watching TV), setting a picture selects it
   without putting it on screen.
 - While a playlist runs, it asks the TV every 15 seconds whether Art Mode is on
-  and which picture is current. With no playlist running it asks nothing.
+  and which picture is current. With no playlist running it asks nothing until
+  a scheduled switch is due.
 
 ## API
 
@@ -267,6 +298,9 @@ The log is `~/Library/Logs/frame-tv.log`. To remove the service:
 | GET | `/api/playing` | The playlist that is running: state, current and next picture, seconds left. Does not ask the TV |
 | POST | `/api/playing/next`, `/back`, `/pause`, `/resume` | Control the playlist that is running |
 | POST | `/api/playing/stop` | Stop it. With `remove`, also take its pictures off the TV |
+| GET | `/api/schedule` | Every switch, soonest first, with when it is `next` due. `late` says why one is still waiting for the TV |
+| POST | `/api/schedule` | Add a switch: `time` (`18:00`), `days` (0 is Monday; all when left out) or a `date` for once, and a `playlist` or a `picture`. For a playlist, `change` is the seconds each picture stays up, or 0 (the default) for one new picture each time |
+| PUT, DELETE | `/api/schedule/{id}` | Set a switch anew, with the same fields, or delete it |
 
 Sources are library pictures, so `upload` and `fetch` add to the library and
 `{name}` is the library id plus the file's extension. Processed results are

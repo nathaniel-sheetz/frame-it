@@ -193,7 +193,7 @@ class TestPlaying:
                 'state': 'playing', 'paused': False, 'on_tv': 2, 'total': 2,
                 'current': {'id': first, 'name': 'picture0_4k.jpg'},
                 'next': {'id': second, 'name': 'picture1_4k.jpg'},
-                'remaining': 45, 'counting': True, 'problem': None,
+                'interval': 60, 'remaining': 45, 'counting': True, 'problem': None,
             },
             'ended': None,
         }

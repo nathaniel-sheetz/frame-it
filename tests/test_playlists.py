@@ -1,4 +1,5 @@
 import io
+import sqlite3
 
 import pytest
 from PIL import Image
@@ -131,7 +132,7 @@ class TestPlaying:
         playlists.begin(playlist['id'])
         assert playlists.playing() == {
             'playlist_id': playlist['id'], 'state': 'sending', 'paused': False, 'image_id': None,
-            'content_id': None, 'shown_for': 0, 'cycle': None,
+            'content_id': None, 'shown_for': 0, 'cycle': None, 'change': None,
         }
 
     def test_where_it_has_got_to_is_kept(self, playlists):
@@ -164,3 +165,35 @@ class TestPlaying:
         playlists.begin(playlist['id'])
         playlists.delete(playlist['id'])
         assert playlists.playing() is None
+
+    def test_going_on_from_the_last_picture_it_put_up(self, playlists):
+        first, second = playlists.create('Evening'), playlists.create('Autumn')
+        playlists.begin(first['id'])
+        playlists.note(state='playing', image_id='b', content_id='MY_F0001', cycle=['a', 'b', 'c'])
+        playlists.begin(second['id'])
+        playlists.begin(first['id'], change=300, resume=True)
+        playing = playlists.playing()
+        assert (playing['state'], playing['image_id'], playing['cycle']) == ('sending', 'b', ['a', 'b', 'c'])
+        assert (playing['content_id'], playing['change']) == (None, 300)
+
+    def test_a_database_from_before_the_schedule_keeps_what_it_holds(self, library):
+        db = sqlite3.connect(library.root / 'library.db')
+        db.executescript("""
+            CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                interval INTEGER NOT NULL, shuffle INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE playing (slot INTEGER PRIMARY KEY CHECK (slot = 1),
+                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, state TEXT NOT NULL,
+                paused INTEGER NOT NULL DEFAULT 0, image_id TEXT, content_id TEXT,
+                shown_for REAL NOT NULL DEFAULT 0, cycle TEXT);
+            INSERT INTO playlists (name, interval) VALUES ('Evening', 60);
+            INSERT INTO playing (slot, playlist_id, state, image_id, shown_for) VALUES (1, 1, 'playing', 'a', 42.5);
+        """)
+        db.close()
+        for _ in range(2):
+            playlists = Playlists(library)
+        playing = playlists.playing()
+        assert playlists.get(1)['name'] == 'Evening'
+        assert (playing['image_id'], playing['shown_for'], playing['change']) == ('a', 42.5, None)
+        playlists.note(image_id='b')
+        playlists.begin(1, resume=True)
+        assert playlists.playing()['image_id'] == 'b'
