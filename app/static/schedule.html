@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedule · Frame TV Art</title>
+<link rel="stylesheet" href="/static/site.css">
+<style>
+  /* 16px, so a phone does not zoom the page in when a box is tapped. */
+  input[type=time], input[type=date], input[type=search], select {
+    font: inherit; font-size: 16px; color: var(--text); background: var(--bg); color-scheme: dark;
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; max-width: 100%;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--muted); }
+
+  #top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
+  #top .hint { flex: 1 1 260px; }
+
+  .switch {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 12px; padding: 14px 16px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .switch img { width: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: #000; }
+  .switch .what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+  .switch .time { font-weight: 600; }
+  .switch .hint { font-size: 13px; }
+  .switch .err { font-size: 13px; color: var(--danger); }
+  .switch .controls { display: flex; gap: 8px; }
+
+  dialog {
+    width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; overflow: auto;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .75); }
+  #form { display: grid; gap: 16px; padding: 16px; }
+  #form h2 { margin: 0; font-size: 16px; }
+  .field { display: grid; gap: 6px; justify-items: start; }
+  .field[hidden] { display: none; }
+  .field > span:first-child { font-size: 12px; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .row[hidden], .row [hidden] { display: none; }
+  button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  #days button { padding: 6px 9px; }
+  #picture-img { width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: #000; }
+  #picture-name { min-width: 0; overflow-wrap: anywhere; }
+  #form-msg { margin: 0; color: var(--danger); font-size: 13px; }
+  #form-msg:empty { display: none; }
+
+  #picker { width: min(900px, calc(100vw - 24px)); height: calc(100dvh - 24px); }
+  #picker .row { position: sticky; top: 0; z-index: 1; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #find { flex: 1; min-width: 0; }
+  #pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; padding: 16px; }
+  #pictures button { display: block; padding: 0; overflow: hidden; text-align: left; background: var(--bg); }
+  #pictures button > span { display: block; padding: 6px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Schedule</h1>
+  <span class="spacer"></span>
+  <a class="nav-link" href="/">Gallery</a>
+  <a class="nav-link" href="/library">Library</a>
+  <a class="nav-link" href="/playlists">Playlists</a>
+  <a class="nav-link" href="/editor">Editor</a>
+</header>
+<main>
+  <div id="top">
+    <button id="add" class="primary" disabled>Add a switch</button>
+    <span class="hint">At its time, a switch puts a picture or a playlist on the TV. It stays until the next switch, or until you choose something else.</span>
+  </div>
+  <div id="msg"></div>
+  <div id="switches"></div>
+</main>
+<dialog id="editing" aria-labelledby="form-title">
+  <form id="form">
+    <h2 id="form-title"></h2>
+    <div class="field">
+      <span>When</span>
+      <div class="row">
+        <button type="button" id="repeats">Repeats</button>
+        <button type="button" id="once">Once</button>
+        <input type="date" id="date" aria-label="Date">
+        <input type="time" id="time" aria-label="Time" required>
+      </div>
+      <div class="row" id="days" role="group" aria-label="Days"></div>
+    </div>
+    <label class="field">
+      <span>Switch to</span>
+      <select id="target"></select>
+    </label>
+    <label class="field" id="change-field">
+      <span>Change the picture</span>
+      <select id="change"></select>
+      <span id="change-hint" class="hint"></span>
+    </label>
+    <div class="field" id="picture-field">
+      <span>Picture</span>
+      <div class="row">
+        <img id="picture-img" alt="">
+        <span id="picture-name"></span>
+        <button type="button" id="pick"></button>
+      </div>
+    </div>
+    <p id="form-msg" role="alert"></p>
+    <div class="row">
+      <span class="spacer"></span>
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="picker" aria-label="Choose a picture">
+  <div class="row">
+    <input type="search" id="find" placeholder="Find by name, creator or subject" aria-label="Find pictures">
+    <button type="button" id="picker-close">Close</button>
+  </div>
+  <div id="pictures"></div>
+</dialog>
+<script src="/static/playing.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const msg = $('msg'), editing = $('editing'), picker = $('picker');
+
+const MINUTE = 60, HOUR = 60 * MINUTE;
+const PRESETS = [5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 8 * HOUR];
+// One new picture at each switch, held until the next.
+const HOLD = 0;
+const PICTURE = 'picture';
+// Named in English like the rest of the page. Monday first, as the server counts them: 1 January 2024 was a Monday.
+const dayName = (day, weekday) => new Date(2024, 0, 1 + day).toLocaleDateString('en', { weekday });
+const ALL = [0, 1, 2, 3, 4, 5, 6];
+
+let busy = false;
+let data = { now: null, items: [] }, playlists = [];
+// The library pictures that can go on the TV as they are, asked for when the picker is first opened.
+let library = null;
+// What the form holds besides its boxes: the switch being changed (null for a new one), and so on.
+let form = { id: null, once: false, days: new Set(ALL), picture: null };
+
+function say(text, isError = false) {
+  msg.textContent = text;
+  msg.className = isError ? 'err' : '';
+}
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch(path, body === undefined ? { method }
+    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = Array.isArray(answer.detail) ? answer.detail[0]?.msg : answer.detail;
+    throw new Error(typeof detail === 'string' ? detail : `Request failed (${res.status})`);
+  }
+  return answer;
+}
+
+function el(tag, text = '', className = '') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+function button(text, onclick, className = '') {
+  const b = el('button', text, className);
+  b.type = 'button';
+  b.onclick = onclick;
+  return b;
+}
+
+function span(seconds) {
+  const [n, unit] = seconds % HOUR ? [Math.round(seconds / MINUTE), 'minute'] : [seconds / HOUR, 'hour'];
+  return n === 1 ? unit : `${n} ${unit}s`;
+}
+
+// Times come without a zone and are shown as they are: they are the server's, wherever this page is open.
+const clock = at => at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function day(at) {
+  const midnight = when => new Date(when.getFullYear(), when.getMonth(), when.getDate());
+  const ahead = Math.round((midnight(at) - midnight(new Date(data.now))) / 86400000);
+  if (ahead === 0) return 'today';
+  if (ahead === 1) return 'tomorrow';
+  const year = at.getFullYear() === new Date(data.now).getFullYear() ? undefined : 'numeric';
+  return at.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric', year });
+}
+
+function when(item) {
+  const at = clock(new Date(`2024-01-01T${item.time}`));
+  if (item.date) return `Once, ${day(new Date(`${item.date}T${item.time}`))} at ${at}`;
+  const days = item.days.join();
+  const which = days === ALL.join() ? 'Every day' : days === '0,1,2,3,4' ? 'Weekdays' : days === '5,6' ? 'Weekends'
+    : item.days.map(d => dayName(d, item.days.length === 1 ? 'long' : 'short')).join(', ');
+  return `${which} at ${at}`;
+}
+
+function render() {
+  $('switches').replaceChildren(...data.items.map(row));
+  if (!data.items.length) $('switches').append(el('div', 'Nothing is scheduled yet.', 'empty'));
+}
+
+function row(item) {
+  const box = el('section', '', 'switch');
+  if (item.picture) {
+    const img = el('img');
+    img.alt = '';
+    img.src = `/api/library/${item.picture.id}/thumb`;
+    box.append(img);
+  }
+  const what = el('div', '', 'what');
+  what.append(el('div', when(item), 'time'));
+  if (item.playlist) {
+    what.append(el('div', `${item.playlist.name} · ${item.change === HOLD ? 'one new picture each time' : `a new picture every ${span(item.change)}`}`));
+    if (!item.playlist.total) what.append(el('div', 'This playlist has no pictures yet, so nothing will change.', 'err'));
+  } else {
+    what.append(el('div', item.picture.name));
+  }
+  if (item.late) what.append(el('div', `Waiting for the TV. ${item.late}`, 'err'));
+  // For a single switch the first line has said it already.
+  else if (item.next && !item.date) what.append(el('div', `Next: ${day(new Date(item.next))}`, 'hint'));
+  const controls = el('div', '', 'controls');
+  controls.append(button('Edit', () => open(item)), button('Delete', () => remove(item), 'danger'));
+  box.append(what, controls);
+  return box;
+}
+
+async function load() {
+  data = await api('/api/schedule');
+  render();
+}
+
+// The form
+
+const pressed = (id, value) => $(id).setAttribute('aria-pressed', value);
+
+function draw() {
+  pressed('repeats', !form.once);
+  pressed('once', form.once);
+  $('date').hidden = !form.once;
+  $('date').required = form.once;
+  $('days').hidden = form.once;
+  $('days').replaceChildren(...ALL.map(d => {
+    const b = button(dayName(d, 'short'), () => {
+      if (!form.days.delete(d)) form.days.add(d);
+      b.setAttribute('aria-pressed', form.days.has(d));
+    });
+    b.setAttribute('aria-label', dayName(d, 'long'));
+    b.setAttribute('aria-pressed', form.days.has(d));
+    return b;
+  }));
+  const single = $('target').value === PICTURE;
+  $('change-field').hidden = single;
+  $('picture-field').hidden = !single;
+  $('change-hint').textContent = Number($('change').value) === HOLD
+    ? 'Each switch goes on to the playlist’s next picture and keeps it up.' : 'Starts with the playlist’s next picture.';
+  $('picture-img').hidden = !form.picture;
+  if (form.picture) $('picture-img').src = `/api/library/${form.picture.id}/thumb`;
+  $('picture-name').textContent = form.picture ? form.picture.name : '';
+  $('pick').textContent = form.picture ? 'Choose another' : 'Choose a picture';
+}
+
+async function open(item) {
+  if (busy) return;
+  try {
+    playlists = (await api('/api/playlists')).items;
+  } catch (e) {
+    say(e.message, true);
+    return;
+  }
+  say('');
+  form = {
+    id: item ? item.id : null,
+    once: Boolean(item && item.date),
+    days: new Set(item && item.days || ALL),
+    picture: item && item.picture,
+  };
+  $('form-title').textContent = item ? 'Change this switch' : 'Add a switch';
+  $('form-msg').textContent = '';
+  $('time').value = item ? item.time : '18:00';
+  $('date').min = data.now.slice(0, 10);
+  $('date').value = item && item.date || data.now.slice(0, 10);
+  $('target').replaceChildren(...playlists.map(p => new Option(`Playlist: ${p.name}`, p.id)), new Option('One picture', PICTURE));
+  if (item) $('target').value = item.playlist ? item.playlist.id : PICTURE;
+  const change = item && item.change || HOLD;
+  $('change').replaceChildren(new Option('One new picture each time', HOLD),
+    ...PRESETS.map(s => new Option(`Every ${span(s)}`, s)));
+  // Set some other way, so it is offered by name too.
+  if (change !== HOLD && !PRESETS.includes(change)) $('change').append(new Option(`Every ${span(change)}`, change));
+  $('change').value = change;
+  draw();
+  editing.showModal();
+}
+
+async function save() {
+  const single = $('target').value === PICTURE;
+  if (!form.once && !form.days.size) throw new Error('Choose at least one day.');
+  if (single && !form.picture) throw new Error('Choose a picture first.');
+  const body = {
+    time: $('time').value,
+    ...(form.once ? { date: $('date').value } : { days: [...form.days] }),
+    ...(single ? { picture: form.picture.id } : { playlist: Number($('target').value), change: Number($('change').value) }),
+  };
+  data = form.id === null ? await api('/api/schedule', 'POST', body) : await api(`/api/schedule/${form.id}`, 'PUT', body);
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (busy) return;
+  busy = true;
+  $('form').querySelectorAll('button').forEach(b => b.disabled = true);
+  $('form-msg').textContent = '';
+  try {
+    await save();
+    editing.close();
+    render();
+    say('Saved.');
+  } catch (err) {
+    $('form-msg').textContent = err.message;
+  }
+  busy = false;
+  $('form').querySelectorAll('button').forEach(b => b.disabled = false);
+};
+
+async function remove(item) {
+  if (busy || !confirm(`Delete this switch? ${when(item)}: ${(item.playlist || item.picture).name}.`)) return;
+  busy = true;
+  try {
+    data = await api(`/api/schedule/${item.id}`, 'DELETE');
+    render();
+    say('Deleted.');
+  } catch (e) {
+    say(e.message, true);
+    await load().catch(() => {});
+  }
+  busy = false;
+}
+
+$('add').onclick = () => open(null);
+$('repeats').onclick = () => { form.once = false; draw(); };
+$('once').onclick = () => { form.once = true; draw(); };
+$('target').onchange = $('change').onchange = draw;
+$('cancel').onclick = () => editing.close();
+
+// The picker
+
+function offer() {
+  const words = $('find').value.toLowerCase().split(/\s+/);
+  const found = library.filter(p => {
+    const text = [p.name, ...p.creators, ...p.subjects, ...p.from_originals.creators, ...p.from_originals.subjects].join('\n').toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+  $('pictures').replaceChildren(...found.map(p => {
+    const b = button('', () => { form.picture = p; picker.close(); draw(); });
+    const thumb = el('div', '', 'thumb');
+    const img = el('img');
+    img.loading = 'lazy';
+    img.alt = '';
+    img.src = `/api/library/${p.id}/thumb`;
+    thumb.append(img);
+    b.append(thumb, el('span', p.name));
+    return b;
+  }));
+  if (!found.length) $('pictures').append(el('div', library.length ? 'No pictures match that.' : 'No pictures in the library are ready for the TV yet.', 'empty'));
+}
+
+$('pick').onclick = async () => {
+  $('form-msg').textContent = '';
+  try {
+    // A building block has to be edited before it can go on the TV.
+    library = (await api('/api/library')).items.filter(p => !p.building_block);
+  } catch (e) {
+    $('form-msg').textContent = e.message;
+    return;
+  }
+  $('find').value = '';
+  offer();
+  picker.showModal();
+};
+$('find').oninput = offer;
+$('picker-close').onclick = () => picker.close();
+
+// A switch that has just happened changes what is playing, and what is next here. The rest is
+// caught up with once a minute, so "today" stays true on a page left open.
+const catchUp = () => { if (!busy && document.visibilityState === 'visible') load().catch(() => {}); };
+document.addEventListener('playing', catchUp);
+document.addEventListener('visibilitychange', catchUp);
+setInterval(catchUp, 60000);
+
+load().then(() => { $('add').disabled = false; }).catch(e => say(e.message, true));
+</script>
+</body>
+</html>

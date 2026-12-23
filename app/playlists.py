@@ -39,6 +39,15 @@ CREATE TABLE IF NOT EXISTS playing (
 );
 """
 
+# Columns added since those tables were first made, for databases that already have them.
+_ADDED = {
+    # The last picture each playlist put up, and its shuffled order then. A scheduled start goes on from there.
+    "playlists": ("last_image_id TEXT", "last_cycle TEXT"),
+    # How long each picture stays up this time, when that is not the playlist's own time.
+    "playing": ("change INTEGER",),
+}
+
+
 def _named(name: str) -> str:
     name = " ".join(name.split())
     if not name:
@@ -52,6 +61,11 @@ class Playlists:
         self._db = library._db
         with self._db() as db:
             db.executescript(_SCHEMA)
+            for table, columns in _ADDED.items():
+                held = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
+                for column in columns:
+                    if column.split()[0] not in held:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
     def _describe(self, db, row) -> dict:
         pictures = [
@@ -130,12 +144,29 @@ class Playlists:
 
     def remove(self, playlist_id: int, image_id: str) -> None:
         with self._db() as db:
+            place = db.execute("SELECT last_image_id, last_cycle FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
+            if place and place["last_image_id"] == image_id:
+                # The playlist's place moves back one, so its next picture is still the one that would have come next.
+                order = json.loads(place["last_cycle"]) if place["last_cycle"] else [r["image_id"] for r in db.execute(
+                    "SELECT image_id FROM playlist_items WHERE playlist_id = ? ORDER BY position", (playlist_id,))]
+                at = order.index(image_id) if image_id in order else 0
+                db.execute("UPDATE playlists SET last_image_id = ? WHERE id = ?",
+                           (order[at - 1] if at else None, playlist_id))
             db.execute("DELETE FROM playlist_items WHERE playlist_id = ? AND image_id = ?", (playlist_id, image_id))
 
-    def begin(self, playlist_id: int) -> None:
-        """Make this the playlist that is running, in place of any other. Its pictures are sent first."""
+    def begin(self, playlist_id: int, change: int | None = None, resume: bool = False) -> None:
+        """Make this the playlist that is running, in place of any other. Its pictures are sent first.
+
+        `change` is how long each picture stays up in place of the playlist's own
+        time. With `resume` it goes on from the last picture it put up, however
+        long ago; otherwise it starts from the beginning.
+        """
         with self._db() as db:
-            db.execute("INSERT OR REPLACE INTO playing (slot, playlist_id, state) VALUES (1, ?, 'sending')", (playlist_id,))
+            db.execute("INSERT OR REPLACE INTO playing (slot, playlist_id, state, change) VALUES (1, ?, 'sending', ?)",
+                       (playlist_id, change))
+            if resume:
+                db.execute("UPDATE playing SET (image_id, cycle) ="
+                           " (SELECT last_image_id, last_cycle FROM playlists WHERE id = playlist_id)")
 
     def playing(self) -> dict | None:
         """Where the running playlist has got to, if one is running."""
@@ -154,6 +185,8 @@ class Playlists:
             "shown_for": row["shown_for"],
             # The order of this pass through a shuffled playlist.
             "cycle": json.loads(row["cycle"]) if row["cycle"] else None,
+            # Seconds each picture stays up, 0 to hold one, or None for the playlist's own time.
+            "change": row["change"],
         }
 
     def note(self, **changes) -> None:
@@ -162,6 +195,10 @@ class Playlists:
                   for column, value in changes.items()]
         with self._db() as db:
             db.execute(f"UPDATE playing SET {', '.join(f'{column} = ?' for column in changes)}", values)
+            if "image_id" in changes or "cycle" in changes:
+                # Kept with the playlist too, for when it is started again after something else.
+                db.execute("UPDATE playlists SET (last_image_id, last_cycle) = (SELECT image_id, cycle FROM playing)"
+                           " WHERE id = (SELECT playlist_id FROM playing)")
 
     def stop(self) -> dict | None:
         """No playlist is running any more. Returns where the one that was had got to."""

@@ -155,6 +155,12 @@ class TestPlaylists:
         assert resp.status_code == 200
         assert resp.headers['content-type'].startswith('text/html')
 
+    def test_the_schedule_page_is_served(self, client):
+        resp = client.get('/schedule')
+        assert resp.status_code == 200
+        assert resp.headers['content-type'].startswith('text/html')
+        assert client.get('/api/schedule').json()['items'] == []
+
     def test_the_clock_runs_while_the_app_does(self, main):
         with TestClient(main.app):
             assert any(thread.name == 'playlist' for thread in threading.enumerate())

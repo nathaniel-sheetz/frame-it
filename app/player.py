@@ -4,15 +4,18 @@ The TV's own slideshow is not used, since it keeps neither an order nor an
 interval of your choosing. This app keeps the clock instead. Only time a
 picture has spent on screen in Art Mode counts, so none is used up while the
 TV is being watched or is off.
+
+The same clock does what the schedule has come to: see schedule.py.
 """
 import logging
 import random
 import threading
 import time
 
+from .schedule import HOLD
 from .tv import TVUnavailable
 
-# How often the TV is asked what it is showing while a playlist runs.
+# How often the TV is asked what it is showing while a playlist runs, and the schedule is looked at.
 TICK = 15
 # How long the TV is left alone after it could not be reached or refused a picture.
 RETRY = 60
@@ -69,6 +72,13 @@ def neighbour(ids: list[str], current: str | None, direction: int, cycle: list[s
     return cycle[0], cycle
 
 
+def _stays(playlist: dict, playing: dict) -> int | None:
+    """Seconds each picture stays up this time, or None if the one that is up is held."""
+    if playing["change"] is None:
+        return playlist["interval"]
+    return None if playing["change"] == HOLD else playing["change"]
+
+
 def upcoming(ids: list[str], current: str | None, cycle: list[str] | None) -> str | None:
     """The picture that comes next, where that is settled. After the last of a shuffle it is not."""
     order = ids if cycle is None else [image_id for image_id in cycle if image_id in ids]
@@ -81,10 +91,11 @@ def upcoming(ids: list[str], current: str | None, cycle: list[str] | None) -> st
 
 
 class Player:
-    def __init__(self, tv, library, playlists, clock=time.monotonic, rng=random):
+    def __init__(self, tv, library, playlists, clock=time.monotonic, rng=random, schedule=None):
         self.tv = tv
         self.library = library
         self.playlists = playlists
+        self.schedule = schedule
         self._clock = clock
         self._rng = rng
         # The clock and whoever is pressing buttons take turns.
@@ -101,6 +112,8 @@ class Player:
         self._refused = {}
         # Why the last playlist stopped by itself.
         self.ended = None
+        # The scheduled switch that is waiting for the TV, and why.
+        self.late = None
 
     def start(self) -> None:
         """Start the clock. It runs until the app stops."""
@@ -124,6 +137,8 @@ class Player:
     def tick(self) -> float:
         """One turn of the clock. Returns how long to wait before the next."""
         with self._lock:
+            if self._switch():
+                return RETRY
             playing = self.playlists.playing()
             if not playing:
                 return TICK
@@ -147,6 +162,37 @@ class Player:
                 return RETRY
             self._problem = self._passing_over(playlist)
             return delay
+
+    def _switch(self) -> bool:
+        """Do what the schedule has come to, if anything. True if that has to wait for the TV."""
+        due = self.schedule.due() if self.schedule else None
+        if not due:
+            self.late = None
+            return False
+        if due["playlist_id"] is not None:
+            # An empty playlist has nothing to switch to, so whatever is up stays.
+            if self.playlists.get(due["playlist_id"])["pictures"]:
+                self._begin(due["playlist_id"], due["change"], resume=True)
+        else:
+            if self._passed_over(due["image_id"]):
+                # The TV answers but will not take it. What was playing goes on until it is tried again.
+                return False
+            try:
+                self._put_up(due["image_id"])
+            except TVUnavailable as e:
+                self.late = {"id": due["id"], "why": str(e)}
+                # Not reached at all, or reached and refused.
+                return not self._passed_over(due["image_id"])
+            except OSError:
+                log.exception("A scheduled picture could not be read")
+                self.late = {"id": due["id"], "why": "The picture could not be read from the library."}
+                return False
+            self.playlists.stop()
+            self._forget()
+            self.ended = None
+        self.late = None
+        self.schedule.settle(due["at"])
+        return False
 
     def _prepare(self, playlist: dict, playing: dict) -> float:
         """Send one picture the TV does not have yet, or start playing once it has them all."""
@@ -180,7 +226,8 @@ class Player:
             now = self._clock()
             shown_for = playing["shown_for"] + (now - self._seen if self._seen is not None else 0)
             self._seen = now
-            if shown_for >= playlist["interval"] and len(ids) > 1:
+            stays = _stays(playlist, playing)
+            if stays is not None and shown_for >= stays and len(ids) > 1:
                 self._step(playlist, playing, 1)
                 return TICK
             self.playlists.note(shown_for=shown_for)
@@ -252,7 +299,17 @@ class Player:
         self._show(image_id, cycle)
 
     def _show(self, image_id: str, cycle: list[str] | None) -> None:
-        """Put a playlist picture up, sending it first if the TV has lost its copy."""
+        """Put a playlist picture up, and note that it is the one that is up."""
+        content_id, showing = self._put_up(image_id)
+        self.playlists.note(state="playing", image_id=image_id, content_id=content_id, shown_for=0, cycle=cycle)
+        self._seen = self._clock() if showing else None
+        self._astray = _NOTHING
+
+    def _put_up(self, image_id: str) -> tuple[str, bool]:
+        """Make a library picture the TV's art, sending it first if the TV has no copy.
+
+        Returns the TV's id for it, and whether it is on screen now.
+        """
         image = self.library.get(image_id)
         on_tv = self.tv.photo_ids()
         for content_id in image["tv"]:
@@ -261,11 +318,9 @@ class Player:
         held = [content_id for content_id in image["tv"] if content_id in on_tv]
         content_id = held[-1] if held else self._send(image_id)
         showing = self.tv.select(content_id)
-        self.playlists.note(state="playing", image_id=image_id, content_id=content_id, shown_for=0, cycle=cycle)
         if showing:
             self.library.shown(content_id)
-        self._seen = self._clock() if showing else None
-        self._astray = _NOTHING
+        return content_id, showing
 
     def _send(self, image_id: str) -> str:
         image = self.library.get(image_id)
@@ -306,10 +361,20 @@ class Player:
     def play(self, playlist_id: int) -> None:
         """Run this playlist in place of any other. The clock sends its pictures, then starts it."""
         with self._lock:
-            self.playlists.begin(playlist_id)
-            self._forget()
-            self.ended = None
+            self._begin(playlist_id)
+            self._by_hand()
         self._wake.set()
+
+    def _begin(self, playlist_id: int, change: int | None = None, resume: bool = False) -> None:
+        self.playlists.begin(playlist_id, change, resume)
+        self._forget()
+        self.ended = None
+
+    def _by_hand(self) -> None:
+        """Someone has chosen what to put up, so a switch still waiting for the TV is not wanted any more."""
+        if self.schedule:
+            self.schedule.settle()
+            self.late = None
 
     def stop(self, remove: bool = False) -> dict:
         """Stop the playlist. With `remove`, also take its pictures off the TV. They stay in the library."""
@@ -353,9 +418,15 @@ class Player:
     def chosen(self, content_id: str, showing: bool) -> None:
         """Someone set this picture as the art by hand."""
         with self._lock:
+            self._by_hand()
             playing = self.playlists.playing()
-            if not playing or playing["state"] != "playing" or playing["content_id"] == content_id:
+            if not playing or playing["content_id"] == content_id:
                 return
+            if playing["state"] == "sending":
+                if playing["change"] is None:
+                    return
+                # The schedule started this one, and it has nothing up yet. The choice made since comes first.
+                self.playlists.note(state="playing")
             self._astray = _NOTHING
             self._follow(self.playlists.get(playing["playlist_id"]), playing, content_id, showing)
 
@@ -401,16 +472,21 @@ class Player:
         seen = self._seen
         shown_for = playing["shown_for"] + (self._clock() - seen if seen is not None else 0)
         cycle = (playing["cycle"] or []) if playlist["shuffle"] else None
+        stays = _stays(playlist, playing)
+        # While its pictures are sent, a playlist that goes on from last time has none up yet.
+        up = playing["image_id"] if playing["state"] == "playing" else None
         return {
             "playlist": {key: playlist[key] for key in ("id", "name", "interval", "shuffle")},
             "state": playing["state"],
             "paused": playing["paused"],
             "on_tv": sum(p["on_tv"] for p in playlist["pictures"]),
             "total": len(names),
-            "current": brief(playing["image_id"]),
-            "next": brief(upcoming(list(names), playing["image_id"], cycle)),
+            "current": brief(up),
+            "next": brief(upcoming(list(names), up, cycle)),
+            # Seconds each picture stays up this time, which a scheduled switch can set. None while one is held.
+            "interval": stays,
             # Seconds of Art Mode left before the picture changes, and whether they are passing now.
-            "remaining": max(0, round(playlist["interval"] - shown_for)),
+            "remaining": None if stays is None else max(0, round(stays - shown_for)),
             "counting": seen is not None,
             "problem": self._problem,
         }

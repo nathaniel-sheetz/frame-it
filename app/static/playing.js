@@ -1,5 +1,5 @@
 // The strip under the header that shows the playlist that is running, with its controls.
-// Shared by the gallery, the library and the playlists page. Each time what is playing
+// Shared by the gallery, the library, the playlists page and the schedule. Each time what is playing
 // changes, a "playing" event on the document carries the news to the page.
 (() => {
   const POLL = 5000;
@@ -38,6 +38,7 @@
     else if (p.problem) clock = `Waiting for the TV. ${p.problem}`;
     else if (!p.counting) clock = 'Waiting for Art Mode: the clock only runs while the picture is on screen';
     else if (p.total < 2) clock = 'The only picture in the playlist';
+    else if (p.interval === null) clock = 'Stays up until the next scheduled switch';
     else clock = `Changes in ${left(p.remaining)}`;
     return [clock, next].filter(Boolean).join(' · ');
   }
