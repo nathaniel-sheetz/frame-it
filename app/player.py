@@ -13,7 +13,7 @@ import threading
 import time
 
 from .schedule import HOLD
-from .tv import TVUnavailable
+from .tv import Rejected, TVUnavailable
 
 # How often the TV is asked what it is showing while a playlist runs, and the schedule is looked at.
 TICK = 15
@@ -138,6 +138,9 @@ class Player:
         """One turn of the clock. Returns how long to wait before the next."""
         with self._lock:
             if self._switch():
+                # A playlist that is running waits too, and what goes by meanwhile is not time on screen.
+                self._seen = None
+                self._problem = self.late["why"]
                 return RETRY
             playing = self.playlists.playing()
             if not playing:
@@ -176,11 +179,17 @@ class Player:
         else:
             if self._passed_over(due["image_id"]):
                 # The TV answers but will not take it. What was playing goes on until it is tried again.
+                if not self.late or self.late["id"] != due["id"]:
+                    # Refused before its time came, by the playlist that is running.
+                    self.late = {"id": due["id"], "why": self._refused[due["image_id"]][1]}
                 return False
             try:
                 self._put_up(due["image_id"])
             except TVUnavailable as e:
                 self.late = {"id": due["id"], "why": str(e)}
+                if isinstance(e, Rejected):
+                    # The upload notes its own refusals. This covers a picture the TV has but will not select.
+                    self._refused[due["image_id"]] = (self._clock(), str(e))
                 # Not reached at all, or reached and refused.
                 return not self._passed_over(due["image_id"])
             except OSError:

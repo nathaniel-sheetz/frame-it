@@ -2,11 +2,15 @@
 import datetime as dt
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field
 
 from .playlist_routes import Interval, playable
 from .schedule import EVERY_DAY, HOLD
+
+# The largest id the database can look up.
+MAX_ID = 2**63 - 1
+SwitchId = Annotated[int, Path(ge=1, le=MAX_ID)]
 
 
 class Switch(BaseModel):
@@ -15,7 +19,7 @@ class Switch(BaseModel):
     days: Annotated[list[Annotated[int, Field(ge=0, le=6)]], Field(max_length=7)] = list(EVERY_DAY)
     date: dt.date | None = None
     # One or the other.
-    playlist: int | None = None
+    playlist: Annotated[int, Field(ge=1, le=MAX_ID)] | None = None
     picture: str | None = None
     # Seconds each picture of the playlist stays up, or 0 for one new picture each time.
     change: Literal[0] | Interval = HOLD
@@ -79,11 +83,14 @@ def create_router(player, schedule, playlists, library) -> APIRouter:
         return save(req, schedule.add)
 
     @router.put("/{switch_id}")
-    def replace(switch_id: int, req: Switch):
+    def replace(switch_id: SwitchId, req: Switch):
+        # Checked before the picture, like the time: a switch that has gone leaves no fitted copy behind.
+        if not any(switch["id"] == switch_id for switch in schedule.all()):
+            raise HTTPException(404, "No such switch.")
         return save(req, lambda **values: schedule.replace(switch_id, **values))
 
     @router.delete("/{switch_id}")
-    def delete(switch_id: int):
+    def delete(switch_id: SwitchId):
         if not schedule.delete(switch_id):
             raise HTTPException(404, "No such switch.")
         return listing()

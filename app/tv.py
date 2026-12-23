@@ -34,6 +34,10 @@ class TVUnavailable(Exception):
     """The TV could not be reached or did not answer."""
 
 
+class Rejected(TVUnavailable):
+    """The TV answered, but would not do what was asked."""
+
+
 class NotAPhoto(Exception):
     """The content id is not one of the user's own uploaded photos."""
 
@@ -143,7 +147,7 @@ class FrameTV:
             except (OSError, exceptions.ConnectionFailure, exceptions.TimeoutError, websocket.WebSocketException) as e:
                 raise TVUnavailable(f"Could not reach the TV at {self._cfg.tv_host} ({type(e).__name__}).") from e
             except exceptions.ResponseError as e:
-                raise TVUnavailable(f"The TV rejected the request: {e}") from e
+                raise Rejected(f"The TV rejected the request: {e}") from e
             finally:
                 art.close()
         finally:

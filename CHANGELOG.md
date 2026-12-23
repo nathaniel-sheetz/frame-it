@@ -18,6 +18,9 @@ Versions are four-part: `MAJOR.MINOR.PATCH.MICRO`.
   on from there. Pressing Play still starts from the beginning.
 - A switch missed while the TV or the app was out of reach is done once it is
   back, unless you have chosen something else on the app's pages since.
+- A scheduled picture the TV will not take is tried again every ten minutes. A
+  playlist that is running carries on until then, and the schedule says why the
+  switch has not happened.
 
 ## [0.6.2.0] - 2026-11-02
 

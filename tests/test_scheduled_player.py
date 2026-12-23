@@ -6,6 +6,7 @@ import pytest
 
 from app.player import PASS_OVER, RETRY, TICK, Player
 from app.schedule import Schedule
+from app.tv import Rejected
 
 from .test_player import COLORS, begin, clock, evening, library, playlists, showing, tv, wait  # noqa: F401
 from .test_playlists import picture
@@ -248,6 +249,66 @@ class TestSwitchingToAPicture:
         tv.confirms_upload = True
         wait(player, clock, PASS_OVER)
         assert showing(tv, library) == white
+
+    def test_time_spent_waiting_for_the_tv_is_not_counted_as_time_on_screen(
+            self, tv, library, player, clock, schedule, wall, evening):  # noqa: F811
+        playlist_id, (red, green, blue) = evening
+        begin(player, playlist_id)
+        switch = schedule.add(SIX, image_id=picture(library, 'white'))
+        wait(player, clock, 15)
+        tv.unavailable = True
+        wall.now = datetime.combine(wall.now.date(), SIX)
+        wait(player, clock, 3000)
+        status = player.status()
+        assert (status['counting'], status['remaining']) == (False, 45)
+        assert status['problem'] == 'Could not reach the TV.'
+        schedule.delete(switch)
+        tv.unavailable = False
+        wait(player, clock, 45)
+        assert showing(tv, library) == red
+        assert player.status()['problem'] is None
+        wait(player, clock, 15)
+        assert showing(tv, library) == green
+
+    def test_one_the_tv_has_but_will_not_select_does_not_stop_the_playlist(
+            self, tv, library, player, clock, schedule, wall, evening, monkeypatch):  # noqa: F811
+        playlist_id, (red, green, blue) = evening
+        begin(player, playlist_id)
+        white = picture(library, 'white')
+        refused = tv.upload(b'jpeg')
+        library.record_sent(white, refused)
+        select, tries = tv.select, []
+
+        def picky(content_id):
+            if content_id == refused:
+                tries.append(content_id)
+                raise Rejected('The TV rejected the request.')
+            return select(content_id)
+
+        monkeypatch.setattr(tv, 'select', picky)
+        switch = schedule.add(SIX, image_id=white)
+        reach(player, wall, 18)
+        assert player.late == {'id': switch, 'why': 'The TV rejected the request.'}
+        wait(player, clock, 60)
+        assert showing(tv, library) == green
+        assert len(tries) == 1
+        monkeypatch.setattr(tv, 'select', select)
+        wait(player, clock, PASS_OVER)
+        assert showing(tv, library) == white
+        assert player.late is None
+
+    def test_one_the_playlist_was_refused_already_says_why_it_waits(
+            self, tv, library, playlists, player, schedule, wall, evening):  # noqa: F811
+        playlist_id, _ = evening
+        begin(player, playlist_id)
+        white = picture(library, 'white')
+        playlists.add(playlist_id, [white])
+        tv.confirms_upload = False
+        player.tick()
+        switch = schedule.add(SIX, image_id=white)
+        assert player.late is None
+        reach(player, wall, 18)
+        assert player.late == {'id': switch, 'why': 'The TV did not confirm the upload.'}
 
     def test_one_whose_file_is_missing_does_not_stop_the_playlist(self, tv, library, player, clock, schedule, wall, evening):  # noqa: F811
         playlist_id, (red, green, blue) = evening

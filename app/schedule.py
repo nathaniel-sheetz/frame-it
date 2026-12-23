@@ -78,15 +78,17 @@ class Schedule:
         with self._db() as db:
             db.executescript(_SCHEMA)
 
-    def check(self, at: time, days=EVERY_DAY, on: date | None = None) -> None:
+    def check(self, at: time, days=EVERY_DAY, on: date | None = None, now: datetime | None = None) -> None:
         """Raise ValueError, in words for the page, if a switch would never happen."""
-        if on and datetime.combine(on, at) <= self.now():
+        if on and datetime.combine(on, at) <= (now or self.now()):
             raise ValueError("That time has already passed.")
         if not on and not days:
             raise ValueError("Choose at least one day.")
 
     def _values(self, at: time, days, on: date | None, playlist_id, image_id, change) -> dict:
-        self.check(at, days, on)
+        # Read once: a switch checked just before its time and marked just after it would never happen.
+        now = self.now()
+        self.check(at, days, on, now)
         return {
             "time": at.isoformat("minutes"),
             "days": None if on else "".join(str(day) for day in sorted(set(days))),
@@ -95,7 +97,7 @@ class Schedule:
             "image_id": image_id,
             "change": change if playlist_id is not None else None,
             # A switch made after today's time waits for the next one.
-            "handled": self.now().isoformat(),
+            "handled": now.isoformat(),
         }
 
     def add(self, at: time, days=EVERY_DAY, on: date | None = None, playlist_id: int | None = None,

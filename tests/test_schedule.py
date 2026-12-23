@@ -113,6 +113,15 @@ class TestOnce:
             schedule.add(time(12), on=NOON.date(), playlist_id=evening)
         assert schedule.all() == []
 
+    def test_one_added_as_its_time_comes_still_happens(self, schedule, wall, evening):
+        six = datetime(2026, 12, 22, 18)
+        times = iter([six - timedelta(milliseconds=1), six + timedelta(milliseconds=1)])
+        schedule.now = lambda: next(times)
+        once = schedule.add(SIX, on=NOON.date(), playlist_id=evening)
+        schedule.now = wall
+        wall.now = six + timedelta(seconds=1)
+        assert due(schedule) == (once, six)
+
 
 class TestSeveral:
     def test_of_those_missed_only_the_latest_is_done(self, schedule, wall, evening):

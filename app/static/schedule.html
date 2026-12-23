@@ -132,7 +132,7 @@ const ALL = [0, 1, 2, 3, 4, 5, 6];
 
 let busy = false;
 let data = { now: null, items: [] }, playlists = [];
-// The library pictures that can go on the TV as they are, asked for when the picker is first opened.
+// The library pictures to choose from, asked for each time the picker is opened.
 let library = null;
 // What the form holds besides its boxes: the switch being changed (null for a new one), and so on.
 let form = { id: null, once: false, days: new Set(ALL), picture: null };
@@ -214,7 +214,7 @@ function row(item) {
   } else {
     what.append(el('div', item.picture.name));
   }
-  if (item.late) what.append(el('div', `Waiting for the TV. ${item.late}`, 'err'));
+  if (item.late) what.append(el('div', `Not done yet. ${item.late}`, 'err'));
   // For a single switch the first line has said it already.
   else if (item.next && !item.date) what.append(el('div', `Next: ${day(new Date(item.next))}`, 'hint'));
   const controls = el('div', '', 'controls');
@@ -237,6 +237,8 @@ function draw() {
   pressed('once', form.once);
   $('date').hidden = !form.once;
   $('date').required = form.once;
+  // Its value is still checked while it is hidden, and a date that has passed would stop the form without a word.
+  $('date').disabled = !form.once;
   $('days').hidden = form.once;
   $('days').replaceChildren(...ALL.map(d => {
     const b = button(dayName(d, 'short'), () => {

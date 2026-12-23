@@ -105,6 +105,20 @@ def test_a_refused_switch_keeps_no_fit_of_its_picture(client, library):  # noqa:
     assert [image['id'] for image in library.list()] == [source]
 
 
+def test_changing_one_that_has_gone_keeps_no_fit_of_its_picture(client, library):  # noqa: F811
+    source = original(client, 3840, 2160)
+    assert client.put('/api/schedule/1', json={'time': '18:00', 'picture': source}).status_code == 404
+    assert [image['id'] for image in library.list()] == [source]
+
+
+def test_an_id_too_large_for_the_database_is_refused(client):
+    evening, huge = playlist(client), 10 ** 20
+    assert client.post('/api/schedule', json={'time': '18:00', 'playlist': huge}).status_code == 422
+    assert client.put(f'/api/schedule/{huge}', json={'time': '18:00', 'playlist': evening}).status_code == 422
+    assert client.delete(f'/api/schedule/{huge}').status_code == 422
+    assert items(client) == []
+
+
 def test_changing_and_deleting(client):
     evening = playlist(client)
     client.post('/api/schedule', json={'time': '18:00', 'playlist': evening})
