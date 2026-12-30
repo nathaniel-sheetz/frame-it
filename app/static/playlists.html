@@ -59,6 +59,7 @@
   <span class="spacer"></span>
   <a class="nav-link" href="/">Gallery</a>
   <a class="nav-link" href="/library">Library</a>
+  <a class="nav-link" href="/schedule">Schedule</a>
   <a class="nav-link" href="/editor">Editor</a>
 </header>
 <main>
@@ -194,6 +195,10 @@ function section(playlist) {
   head.append(button('Delete', () => remove(playlist), 'danger'));
 
   box.append(head, settings(playlist));
+  if (playing && playing.interval !== playlist.interval) {
+    box.append(el('div', `Started by the schedule, which ${playing.interval === null ? 'keeps one picture up until the next switch'
+      : `sets its own time: each picture for ${span(playing.interval)}`}.`, 'hint'));
+  }
   if (playing) {
     const label = el('label', '', 'hint');
     const tick = el('input');

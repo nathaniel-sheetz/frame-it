@@ -39,6 +39,28 @@ class StopRequest(BaseModel):
     remove: bool = False
 
 
+def playable(library, image_ids: list[str]) -> tuple[list[str], list[str]]:
+    """What the TV can be sent for these library pictures, and the names of those it cannot.
+
+    An original goes in as its automatic fit to the screen, which is what the
+    TV would be sent. A building block needs editing first.
+    """
+    images = [library.get(image_id) if _ID.fullmatch(image_id) else None for image_id in image_ids]
+    if not all(images):
+        raise HTTPException(404, "No such picture.")
+    ready, refused = [], []
+    for image in images:
+        if image["building_block"]:
+            refused.append(image["name"])
+        elif image["kind"] == "original":
+            if not library.path(image["file"]).is_file():
+                raise HTTPException(404, "That picture's file is missing.")
+            ready.append(sending.fit(library, image, f"{_stem(image['name'])}_fit.jpg")["id"])
+        else:
+            ready.append(image["id"])
+    return ready, refused
+
+
 def create_router(player, playlists, library) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -50,27 +72,6 @@ def create_router(player, playlists, library) -> APIRouter:
 
     def now() -> dict:
         return {"playing": player.status(), "ended": player.ended}
-
-    def playable(image_ids: list[str]) -> tuple[list[str], list[str]]:
-        """What a playlist holds for these library pictures, and the names of those it cannot take.
-
-        An original goes in as its automatic fit to the screen, which is what the
-        TV would be sent. A building block needs editing first.
-        """
-        images = [library.get(image_id) if _ID.fullmatch(image_id) else None for image_id in image_ids]
-        if not all(images):
-            raise HTTPException(404, "No such picture.")
-        ready, refused = [], []
-        for image in images:
-            if image["building_block"]:
-                refused.append(image["name"])
-            elif image["kind"] == "original":
-                if not library.path(image["file"]).is_file():
-                    raise HTTPException(404, "That picture's file is missing.")
-                ready.append(sending.fit(library, image, f"{_stem(image['name'])}_fit.jpg")["id"])
-            else:
-                ready.append(image["id"])
-        return ready, refused
 
     def add_pictures(playlist_id: int, ready: list[str], refused: list[str]) -> dict:
         added = playlists.add(playlist_id, ready)
@@ -95,7 +96,7 @@ def create_router(player, playlists, library) -> APIRouter:
         # Checked before the pictures, so a refused playlist leaves no fitted copies behind.
         if not req.name.split():
             raise HTTPException(400, "A playlist needs a name.")
-        pictures = playable(req.pictures)
+        pictures = playable(library, req.pictures)
         try:
             playlist = playlists.create(req.name, req.interval, req.shuffle)
         except ValueError as e:
@@ -125,7 +126,7 @@ def create_router(player, playlists, library) -> APIRouter:
 
     @router.post("/playlists/{playlist_id}/pictures")
     def add(playlist_id: int, req: AddRequest):
-        return add_pictures(find(playlist_id)["id"], *playable(req.pictures))
+        return add_pictures(find(playlist_id)["id"], *playable(library, req.pictures))
 
     @router.delete("/playlists/{playlist_id}/pictures/{image_id}")
     def remove(playlist_id: int, image_id: str):

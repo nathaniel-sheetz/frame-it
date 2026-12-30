@@ -5,22 +5,24 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, editor_routes, images, library_routes, playlist_routes
+from . import config, editor_routes, images, library_routes, playlist_routes, schedule_routes
 from .library import Library
 from .player import Player
 from .playlists import Playlists
+from .schedule import Schedule
 from .tv import FrameTV, NotAPhoto, TVUnavailable, check_photo_id
 
 cfg = config.load()
 tv = FrameTV(cfg)
 library = Library(cfg.library_path)
 playlists = Playlists(library)
-player = Player(tv, library, playlists)
+schedule = Schedule(library)
+player = Player(tv, library, playlists, schedule=schedule)
 
 
 @asynccontextmanager
 async def lifespan(_):
-    # The playlist clock runs for as long as the app does.
+    # The clock for the playlist and the schedule runs for as long as the app does.
     player.start()
     yield
     player.close()
@@ -38,6 +40,7 @@ if config.EDITOR_UPLOAD_DIR.is_dir():
 app.include_router(editor_routes.create_router(tv, library, config.EDITOR_PROCESSED_DIR, player))
 app.include_router(library_routes.create_router(tv, library, player))
 app.include_router(playlist_routes.create_router(player, playlists, library))
+app.include_router(schedule_routes.create_router(player, schedule, playlists, library))
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -73,6 +76,11 @@ def library_page():
 @app.get("/playlists")
 def playlists_page():
     return FileResponse(STATIC / "playlists.html")
+
+
+@app.get("/schedule")
+def schedule_page():
+    return FileResponse(STATIC / "schedule.html")
 
 
 @app.get("/api/art")

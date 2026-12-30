@@ -1,4 +1,4 @@
-/* Shared by the gallery and the library. The editor has its own sheet, editor.css. */
+/* Shared by the gallery, the library, the playlists and the schedule. The editor has its own sheet, editor.css. */
 :root {
   --bg: #14161a; --panel: #1e2127; --line: #2e333c; --text: #e8eaed;
   --muted: #9aa1ac; --accent: #d9a441; --danger: #e0645c; --ok: #6fbf8b;

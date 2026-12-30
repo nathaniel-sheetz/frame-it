@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are four-part: `MAJOR.MINOR.PATCH.MICRO`.
 
+## [0.7.0.0] - 2026-12-22
+
+### Added
+
+- A schedule, at `/schedule`: have the TV switch to a picture or a playlist at a
+  set time, on the days of the week you choose or once on a date.
+- A switch to a playlist says how often its picture changes. "One new picture
+  each time" puts up the playlist's next picture and keeps it, so a nightly
+  switch brings a new picture every night.
+- A playlist remembers the last picture it put up, and a scheduled switch goes
+  on from there. Pressing Play still starts from the beginning.
+- A switch missed while the TV or the app was out of reach is done once it is
+  back, unless you have chosen something else on the app's pages since.
+- A scheduled picture the TV will not take is tried again every ten minutes. A
+  playlist that is running carries on until then, and the schedule says why the
+  switch has not happened.
+
 ## [0.6.2.0] - 2026-11-02
 
 ### Fixed

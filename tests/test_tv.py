@@ -7,7 +7,7 @@ from samsungtvws import exceptions
 
 from app import tv
 from app.config import Config
-from app.tv import FrameTV, TVUnavailable
+from app.tv import FrameTV, Rejected, TVUnavailable
 
 CFG = Config(tv_host='192.0.2.1', tv_port=8002, tv_name='Test', tv_timeout=5, server_host='127.0.0.1', server_port=0)
 
@@ -40,6 +40,7 @@ def television(monkeypatch):
             self.secured = False
             self.port = '50000'
             self.close_error = None
+            self.select_error = None
             self.transfers = []
 
     television = Television()
@@ -136,6 +137,8 @@ def television(monkeypatch):
             return 'on'
 
         def select_image(self, content_id, show):
+            if television.select_error:
+                raise television.select_error
             television.calls.append(f'select {content_id}')
 
         def available(self, category):
@@ -372,3 +375,19 @@ class TestWatching:
 
     def test_the_ids_of_the_photos_on_the_tv(self, television):
         assert FrameTV(CFG).photo_ids() == {'MY_F0001', 'MY_F0002'}
+
+
+class TestRefusing:
+    @pytest.fixture(autouse=True)
+    def paired(self, token_file):
+        token_file.write_text('12345678')
+
+    def test_a_request_the_tv_turns_down_is_told_from_one_it_never_got(self, television):
+        television.select_error = exceptions.ResponseError('error number -1')
+        with pytest.raises(Rejected, match='rejected the request'):
+            FrameTV(CFG).select('MY_F0001')
+
+        television.select_error = OSError('No route to host')
+        with pytest.raises(TVUnavailable, match='Could not reach the TV') as raised:
+            FrameTV(CFG).select('MY_F0001')
+        assert not isinstance(raised.value, Rejected)
